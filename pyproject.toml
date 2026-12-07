@@ -22,6 +22,7 @@ git-ai = "ai_gitgen.cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "--import-mode=importlib --strict-markers"
 markers = ["smoke: 외부 서비스·실제 데이터 변경 없이 주요 실행 경로 검증"]
 
