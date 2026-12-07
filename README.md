@@ -82,7 +82,16 @@ cp .env.example .env     # .env는 .gitignore에 포함되어 커밋되지 않�
 | `AI_API_BASE_URL` | OpenAI 호환 Chat Completions 주소. `--api-base-url`로도 지정 |
 | `AI_MODEL` | 모델 이름. `--model`로도 지정 |
 
-기본값은 Gemini의 OpenAI 호환 주소와 `gemini-3.5-flash`입니다. 2026-12-07에 이 조합으로 실제 생성 요청이 성공하는 것을 확인했지만, 모델 제공 여부와 할당량은 계정마다 다르므로 공급자 콘솔에서 확인하세요. `.env.openai.example`은 OpenAI 주소 형식을 보여 주는 예시이며 이 저장소에서 실제 호출로 검증하지 않았습니다.
+기본값은 Codyssey의 OpenAI 호환 게이트웨이(`https://copa.codyssey.kr/v1/chat/completions`)와 `gpt-5.4-mini`입니다. Codyssey API 콘솔에서 발급한 키(`sk-cody-…`)는 이 게이트웨이용이며 `api.openai.com`에서는 인증되지 않습니다.
+
+2026-12-07에 이 게이트웨이에서 확인한 모델별 temperature 지원은 다음과 같습니다. 게이트웨이가 제공하는 모델 목록은 계정과 시점에 따라 바뀔 수 있습니다.
+
+| 모델 | temperature 0~0.2 | temperature 1 |
+| --- | --- | --- |
+| `gpt-5.4-mini`(기본), `gpt-5.4` | 동작 | 동작 |
+| `gpt-5-mini`, `gpt-5.5` | HTTP 502로 거부 | 동작 |
+
+`gpt-5-mini`나 `gpt-5.5`를 쓰려면 `--temperature 1`을 함께 지정하세요. 502가 나면 오류 안내에도 같은 내용이 나옵니다. Gemini 키를 직접 쓰는 설정은 `.env.example`의 주석에 있습니다. `.env.openai.example`(api.openai.com, `gpt-4.1-mini`)은 주소 형식 예시이며 이 저장소에서 실제 호출로 검증하지 않았습니다.
 
 ## 사용법
 
@@ -102,45 +111,46 @@ git-ai pr --base main        # main과 HEAD의 merge-base 이후 커밋으로 PR
 
 ### 출력 예시
 
-아래는 예제 저장소에서 `gemini-3.5-flash`로 실제 실행한 결과를 그대로 옮긴 것입니다(`add_expense`에 0 이하 금액 검증과 테스트를 추가한 변경). 비교 실험 중이라 `--temperature 0 --no-copy`로 실행했으므로 클립보드 로그는 없습니다. 스테이징되지 않은 변경 1개는 실험 결과를 저장한 디렉터리입니다.
+아래는 예제 저장소에서 기본 설정(Codyssey 게이트웨이, `gpt-5.4-mini`)으로 실제 실행한 결과를 그대로 옮긴 것입니다(`add_expense`에 0 이하 금액 검증과 테스트를 추가한 변경). 사용자 클립보드를 덮어쓰지 않으려고 `--no-copy`로 실행해 클립보드 로그는 없습니다. 스테이징되지 않은 변경 1개는 실험 결과를 저장한 디렉터리입니다.
 
 ```text
-$ git-ai commit --no-copy --temperature 0
+$ git-ai commit --no-copy
 [INFO] 현재 브랜치: main
 [INFO] Git status 수집 완료: 2개 파일 변경 감지
 [INFO] 스테이징되지 않은 변경 1개는 대상에서 제외합니다. 포함하려면 git add 후 다시 실행하세요.
 [INFO] Git diff 수집 완료: 29줄
 [INFO] safe-mode 적용: 마스킹 0건, 민감 파일 제외 0개, diff 생략 파일 0개, 생략 줄 0줄, 생략 바이트 0
-[INFO] AI API 요청 중... (model=gemini-3.5-flash, temperature=0, max_tokens=2048)
+[INFO] AI API 요청 중... (model=gpt-5.4-mini, temperature=0.2, max_tokens=2048)
 [INFO] AI API 호출 횟수: 1
 [INFO] 커밋 메시지 생성 완료
 
 --- Commit Message ---
-feat: add_expense에 0 이하 금액 검증 및 예외 추가
+feat: 지출 금액 검증과 메모 정리 추가
 ----------------------
 ```
 
 ```text
-$ git-ai pr --no-copy --temperature 0
+$ git-ai pr --no-copy
 ...
 [INFO] AI API 호출 횟수: 1
 [INFO] PR 초안 생성 완료
 
 --- PR Title ---
-feat: 지출 금액 검증 예외 추가 및 메모 공백 정제
+지출 금액 검증과 메모 정리 추가
 
 --- PR Body ---
 ## Why
-- 유효하지 않은(0 이하) 지출 금액 입력을 방지하고 메모의 불필요한 공백을 정제하기 위함으로 보임
+- 0 이하 금액이 지출로 기록되는 것을 막기 위한 검증이 필요해 보임
+- 메모 입력값의 앞뒤 공백을 정리해 저장하려는 의도로 보임
 
 ## What
-- 0 이하 지출 금액 입력 시 InvalidAmountError 예외를 발생시키도록 add_expense 함수 수정
-- InvalidAmountError 예외 클래스 정의
-- add_expense 함수에서 memo 매개변수 저장 시 strip()을 적용하도록 수정
-- 음수 금액 입력 시 예외 발생 여부를 검증하는 test_expense.py 단위 테스트 추가
+- `expense.py`에 `InvalidAmountError` 예외를 추가하고, `add_expense`에서 `amount <= 0`이면 예외를 발생시키도록 변경함
+- `add_expense`가 `memo.strip()`을 사용해 메모의 앞뒤 공백을 제거한 뒤 `ledger`에 저장하도록 변경함
+- `test_expense.py`를 추가해 음수 금액 입력 시 `InvalidAmountError`가 발생하는지 검증함
 
 ## How to Test
-- pytest test_expense.py 명령을 실행하여 음수 금액 입력 시 InvalidAmountError가 검증되는지 확인
+- `pytest test_expense.py`를 실행해 음수 금액에 대해 `InvalidAmountError`가 발생하는지 확인
+- `add_expense`에 양수 금액과 공백이 포함된 메모를 전달해 저장된 `memo`가 앞뒤 공백 없이 기록되는지 확인
 
 ## Checklist
 - [ ] Latest main reflected before merge
@@ -149,7 +159,7 @@ feat: 지출 금액 검증 예외 추가 및 메모 공백 정제
 - [ ] Review comments resolved
 ```
 
-`Why`의 "~위함으로 보임"처럼 diff에서 확인되지 않는 이유는 추정으로 표시하도록 프롬프트가 요구합니다. `## Checklist`는 AI가 아니라 설정의 `pr.checklist`에서 도구가 붙입니다. 같은 diff로 temperature를 바꿔 본 결과는 [생성 파라미터와 실험](docs/generation-parameters.md)에 있습니다.
+`Why`의 "~의도로 보임"처럼 diff에서 확인되지 않는 이유는 추정으로 표시하도록 프롬프트가 요구합니다. `## Checklist`는 AI가 아니라 설정의 `pr.checklist`에서 도구가 붙입니다. 같은 diff로 temperature를 바꿔 본 결과는 [생성 파라미터와 실험](docs/generation-parameters.md)에 있습니다.
 
 ### 클립보드 자동 복사
 

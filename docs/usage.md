@@ -17,10 +17,10 @@
 
 | 옵션 | 기본값 | 설명 |
 | --- | --- | --- |
-| `--model` | `AI_MODEL` 또는 `gemini-3.5-flash` | 모델 이름 |
+| `--model` | `AI_MODEL` 또는 `gpt-5.4-mini` | 모델 이름. `gpt-5-mini`·`gpt-5.5`는 `--temperature 1` 필요 |
 | `--temperature` | `0.2` | 0~2. 범위 밖이거나 숫자가 아니면 실행 전에 거부 |
 | `--max-tokens` | `2048` | 50~8192. 생성 토큰 상한 |
-| `--api-base-url` | `AI_API_BASE_URL` 또는 Gemini OpenAI 호환 주소 | `http(s)://` Chat Completions 주소 또는 `mock://commit`·`mock://pr`·`mock://invalid`·`mock://error` |
+| `--api-base-url` | `AI_API_BASE_URL` 또는 `https://copa.codyssey.kr/v1/chat/completions` | `http(s)://` Chat Completions 주소 또는 `mock://commit`·`mock://pr`·`mock://invalid`·`mock://error` |
 | `--config` | `.ai-gitgen.yml` | 팀 규칙 파일 |
 | `--dry-run` | 꺼짐 | API를 호출하지 않고 요약만 출력 |
 | `--safe-mode` / `--no-safe-mode` | 켜짐 | 안전 처리 켜기/끄기 |
@@ -118,7 +118,7 @@ git-ai validate-output < .runtime/pr.txt
 | 설정 오류(상한 초과, 필수 섹션 누락 등) | `[ERROR]` | - | 2 |
 | `AI_API_KEY` 없음 | `[ERROR]`, API 호출 없음 | - | 2 |
 | 잘못된 API URL | `[ERROR]`, 요청을 보내지 않음 | 안 함 | 1 |
-| HTTP 401/403/404/429/5xx | 상태 코드, 공급자 메시지(300자 이내), 안내, `Retry-After` | 안 함 | 1 |
+| HTTP 401/403/404/429/5xx | 상태 코드, 공급자 메시지(300자 이내), 안내, `Retry-After`. 502 안내에는 temperature 미지원 모델 대처법 포함 | 안 함 | 1 |
 | 네트워크 오류, 30초 타임아웃 | `[ERROR]` | 안 함 | 1 |
 | 응답 본문이 JSON이 아님, `choices`·`message` 없음 | `[ERROR]` | 안 함 | 1 |
 | `content`가 `null`·빈 문자열·문자열 아님 | `[ERROR]`(문자열 `"None"`으로 바꾸지 않음) | 안 함 | 1 |

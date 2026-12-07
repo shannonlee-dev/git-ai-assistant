@@ -1,10 +1,10 @@
 """여러 모듈이 함께 쓰는 기본값과 바꿀 수 없는 출력 계약."""
 
-# AI 요청 기본값. 모델 제공 여부는 공급자 계정에서 확인해야 한다.
-DEFAULT_MODEL = "gemini-3.5-flash"
-DEFAULT_API_BASE_URL = (
-    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-)
+# AI 요청 기본값: Codyssey의 OpenAI 호환 게이트웨이.
+# gpt-5.4-mini는 temperature 0~1을 받는다. gpt-5-mini·gpt-5.5는 기본값(1) 외의
+# temperature를 거부하므로 기본 모델로 쓰지 않는다(2026-12-07 실측).
+DEFAULT_MODEL = "gpt-5.4-mini"
+DEFAULT_API_BASE_URL = "https://copa.codyssey.kr/v1/chat/completions"
 DEFAULT_TEMPERATURE = 0.2
 DEFAULT_MAX_TOKENS = 2048
 TEMPERATURE_RANGE = (0.0, 2.0)

@@ -59,6 +59,13 @@ def test_long_provider_error_is_flattened_and_shortened(fake_api):
     assert "\n" not in message and "…" in message and "안내:" in message
 
 
+def test_gateway_502_suggests_temperature_workaround(fake_api):
+    body = b'{"error": {"message": "Provider returned an error."}}'
+    fake_api(http_error(502, body))
+    with pytest.raises(APIError, match="--temperature 1"):
+        generate()
+
+
 def test_rate_limit_reports_retry_after_without_retrying(fake_api):
     api = fake_api(http_error(429, b'{"error": "quota"}', {"Retry-After": "17"}))
     client = AIClient(KEY, URL)
