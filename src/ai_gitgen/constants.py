@@ -1,122 +1,43 @@
-"""Shared constants for the AI Git generator."""
+"""여러 모듈이 함께 쓰는 기본값과 바꿀 수 없는 출력 계약."""
 
+# AI 요청 기본값. 모델 제공 여부는 공급자 계정에서 확인해야 한다.
 DEFAULT_MODEL = "gemini-3.5-flash"
 DEFAULT_API_BASE_URL = (
     "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 )
-DEFAULT_CONFIG_FILE = ".ai-gitgen.yml"
 DEFAULT_TEMPERATURE = 0.2
-DEFAULT_MAX_TOKENS = 700
-MIN_MAX_TOKENS = 50
-DEFAULT_MAX_FILES = 10
-DEFAULT_MAX_DIFF_LINES = 200
+DEFAULT_MAX_TOKENS = 2048
+TEMPERATURE_RANGE = (0.0, 2.0)
+MAX_TOKENS_RANGE = (50, 8192)
 DEFAULT_API_TIMEOUT = 30.0
-DEFAULT_SAFE_MODE = True
 
 AI_API_KEY_ENV = "AI_API_KEY"
 AI_API_BASE_URL_ENV = "AI_API_BASE_URL"
 AI_MODEL_ENV = "AI_MODEL"
 
-COMMAND_COMMIT = "commit"
-COMMAND_PR = "pr"
-COMMAND_VALIDATE_OUTPUT = "validate-output"
+# 생성 명령 1회가 보낼 수 있는 최대 요청 수: 최초 1회 + 형식 오류 재생성 1회.
+MAX_API_CALLS = 2
 
-CLI_PROG = "git-ai"
+# 안전 모드 기본값. 16,000바이트는 200줄 x 80자 정도라서 보통의 diff는
+# 행 제한이 먼저 걸리고, 한 줄이 비정상적으로 긴 경우에만 바이트 제한이 걸린다.
+DEFAULT_MAX_FILES = 10
+DEFAULT_MAX_DIFF_LINES = 200
+DEFAULT_MAX_INPUT_BYTES = 16_000
 
-EXIT_SUCCESS = 0
-EXIT_API_ERROR = 1
-EXIT_USAGE_ERROR = 2
+DEFAULT_CONFIG_FILE = ".ai-gitgen.yml"
+
+# 미션 출력 계약. 팀 설정은 이 상한을 낮출 수만 있다.
+COMMIT_TITLE_HARD_LIMIT = 72
+COMMIT_TITLE_RECOMMENDED = 50
+PR_TITLE_HARD_LIMIT = 80
+REQUIRED_PR_SECTIONS = ("Why", "What", "How to Test")
+
+COPY_TARGETS = ("full", "title", "body")
 
 MOCK_URL_PREFIX = "mock://"
-MOCK_ERROR_URL_PREFIX = "mock://error"
-MOCK_PR_URL_PREFIX = "mock://pr"
 
-MASKED_TOKEN = "<MASKED_TOKEN>"
-
-DEFAULT_FALLBACK_TARGET = "project"
-FALLBACK_COMMIT_PREFIX = "chore"
-FALLBACK_PR_PREFIX = "chore"
-MAX_FALLBACK_WHAT_FILES = 3
-
-DEFAULT_WHY_BULLET = "- Capture the reason for the current Git changes."
-DEFAULT_WHAT_BULLET = "- Summarize the implementation changes."
-DEFAULT_HOW_TO_TEST_BULLET = "- Run the project checks for this change."
-
-STRIP_LABEL_PATTERN = (
-    r"^(#+\s*)?(-\s*)?(commit message|commit title|pr title|title)\s*[:：-]\s*"
-)
-PR_HEADING_PATTERN = r"^##\s+(.+?)\s*$"
-WHITESPACE_PATTERN = r"\s+"
-PR_BULLET_PATTERN = r"(?m)^-\s+\S+"
-HEADING_SUFFIX_CHARS = ":："
-
-SECRET_ASSIGNMENT_PATTERN = (
-    r"(?i)(api[_-]?key|token|secret|password)(\s*[:=]\s*)([^\s'\"`]+)"
-)
-OPENAI_SECRET_PATTERN = r"\bsk-[A-Za-z0-9_-]{12,}\b"
-EMAIL_PATTERN = r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
-AWS_ACCESS_KEY_PATTERN = r"\bAKIA[0-9A-Z]{16}\b"
-
+# 터미널 출력 구분선. validate-output 명령이 같은 구분선을 읽는다.
 COMMIT_OUTPUT_HEADER = "--- Commit Message ---"
 COMMIT_OUTPUT_FOOTER = "----------------------"
 PR_TITLE_MARKER = "--- PR Title ---"
 PR_BODY_MARKER = "--- PR Body ---"
-DRY_RUN_SUMMARY_MARKER = "--- Dry Run Summary ---"
-
-MARKDOWN_HEADING_PREFIX = "##"
-BULLET_PREFIX = "- "
-TITLE_ELLIPSIS = "…"
-MAX_COMMIT_MESSAGE_LINES = 1
-
-PROMPT_SYSTEM_ROLE = "system"
-PROMPT_USER_ROLE = "user"
-
-GIT_EXECUTABLE = "git"
-GIT_REV_PARSE_ROOT_ARGS = ("rev-parse", "--show-toplevel")
-GIT_STATUS_SHORT_ARGS = ("status", "--short")
-GIT_BRANCH_CURRENT_ARGS = ("branch", "--show-current")
-GIT_STAGED_DIFF_ARGS = ("diff", "--cached", "--no-ext-diff", "--")
-SHORT_STATUS_PATH_OFFSET = 3
-GIT_RENAME_SEPARATOR = " -> "
-GIT_DIFF_FILE_PREFIX = "diff --git "
-DETACHED_BRANCH_NAME = "detached"
-
-HTTP_ENCODING = "utf-8"
-HTTP_ERROR_ENCODING = "replace"
-HTTP_METHOD_POST = "POST"
-HTTP_AUTHORIZATION_HEADER = "Authorization"
-HTTP_CONTENT_TYPE_HEADER = "Content-Type"
-HTTP_RETRY_AFTER_HEADER = "Retry-After"
-HTTP_JSON_CONTENT_TYPE = "application/json"
-HTTP_BEARER_PREFIX = "Bearer"
-
-HTTP_STATUS_HINTS = {
-    400: "요청 형식이 잘못되었습니다. 모델명, temperature, max_tokens 같은 요청 값을 확인하세요.",
-    401: "인증에 실패했습니다. AI_API_KEY 값이 올바른지 확인하세요.",
-    403: "API 키 권한, 프로젝트 권한, 결제 설정 또는 모델 접근 권한을 확인하세요.",
-    404: "API URL 또는 모델명을 찾을 수 없습니다. --api-base-url과 --model 값을 확인하세요.",
-    408: "요청 시간이 초과되었습니다. 잠시 후 다시 시도하세요.",
-    413: "요청이 너무 큽니다. --max-files 또는 --max-diff-lines 값을 줄여 diff 크기를 낮추세요.",
-    429: "요청 제한 또는 할당량을 초과했습니다. 잠시 후 다시 시도하거나 API 쿼터를 확인하세요.",
-    500: "AI 제공자 서버 오류입니다. 잠시 후 다시 시도하세요.",
-    502: "AI 제공자 게이트웨이 오류입니다. 잠시 후 다시 시도하세요.",
-    503: "AI 서비스가 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
-    504: "AI 제공자 응답 시간이 초과되었습니다. 잠시 후 다시 시도하세요.",
-}
-
-API_RESPONSE_CHOICES_KEY = "choices"
-API_RESPONSE_MESSAGE_KEY = "message"
-API_RESPONSE_CONTENT_KEY = "content"
-API_PAYLOAD_MODEL_KEY = "model"
-API_PAYLOAD_MESSAGES_KEY = "messages"
-API_PAYLOAD_TEMPERATURE_KEY = "temperature"
-API_PAYLOAD_MAX_TOKENS_KEY = "max_tokens"
-API_ERROR_KEY = "error"
-API_ERROR_MESSAGE_KEY = "message"
-API_ERROR_DETAIL_KEY = "detail"
-API_ERROR_DESCRIPTION_KEY = "error_description"
-API_ERROR_CODE_KEY = "code"
-API_ERROR_STATUS_KEY = "status"
-EMPTY_ERROR_RESPONSE = "empty error response"
-
-DRY_RUN_STATUS_PREVIEW_LINES = 20
