@@ -1,262 +1,174 @@
-"""AI response normalization, validation, and display formatting."""
+"""AI 응답 파싱·검증과 최종 출력 형식.
+
+AI는 JSON 데이터만 만든다. 검증을 통과한 데이터만 Python이 Markdown으로 조립한다.
+빠진 내용을 기본 문구나 임의 제목으로 채우지 않고 ResponseError로 거부한다.
+"""
 
 from __future__ import annotations
 
+import json
 import re
 
+from .config import section_key
 from .constants import (
-    BULLET_PREFIX,
     COMMIT_OUTPUT_FOOTER,
     COMMIT_OUTPUT_HEADER,
-    DEFAULT_FALLBACK_TARGET,
-    DEFAULT_HOW_TO_TEST_BULLET,
-    DEFAULT_WHAT_BULLET,
-    DEFAULT_WHY_BULLET,
-    FALLBACK_COMMIT_PREFIX,
-    FALLBACK_PR_PREFIX,
-    HEADING_SUFFIX_CHARS,
-    MARKDOWN_HEADING_PREFIX,
-    MAX_COMMIT_MESSAGE_LINES,
-    MAX_FALLBACK_WHAT_FILES,
+    COMMIT_TITLE_RECOMMENDED,
     PR_BODY_MARKER,
-    PR_BULLET_PATTERN,
-    PR_HEADING_PATTERN,
     PR_TITLE_MARKER,
-    STRIP_LABEL_PATTERN,
-    TITLE_ELLIPSIS,
-    WHITESPACE_PATTERN,
 )
 from .types import AIGitgenConfig
 
+# 응답 전체가 코드 블록 하나로 감싸진 경우만 벗긴다. 본문 중간의 JSON은 찾지 않는다.
+CODE_FENCE = re.compile(r"^```[A-Za-z]*\s*\n(?P<body>.*)\n\s*```$", re.DOTALL)
+LIST_MARKER = re.compile(r"^(?:[-*+•]|\d+[.)])\s+")
+PLACEHOLDER = re.compile(r"^<[^<>]*>$")
+CHECKLIST_HEADING = "Checklist"
 
-def _trim_line(text: str, limit: int) -> str:
-    clean = " ".join(text.strip().split())
-    return (
-        clean
-        if len(clean) <= limit
-        else clean[: limit - len(TITLE_ELLIPSIS)].rstrip() + TITLE_ELLIPSIS
+
+class ResponseError(ValueError):
+    """AI 응답이 출력 계약을 어겼다. errors는 재생성 요청에 그대로 전달된다."""
+
+    def __init__(self, errors: list[str]) -> None:
+        super().__init__("; ".join(errors))
+        self.errors = errors
+
+
+def parse_commit_response(raw: str, config: AIGitgenConfig) -> str:
+    data = _load_json_object(raw)
+    errors = _check_title_value(
+        data.get("title"), "title", config["commit"]["subject_max_length"]
     )
+    if not errors:
+        errors = check_commit_title(data["title"].strip(), config)
+    if errors:
+        raise ResponseError(errors)
+    return data["title"].strip()
 
 
-def _strip_label(line: str) -> str:  # 쓸데없는 문장 삭제.
-    return re.sub(
-        STRIP_LABEL_PATTERN,
-        "",
-        re.sub(r"^[-*]\s+", "", line.strip()),
-        flags=re.IGNORECASE,
-    ).strip()
+def parse_pr_response(raw: str, config: AIGitgenConfig) -> tuple[str, str]:
+    pr = config["pr"]
+    data = _load_json_object(raw)
+    errors = _check_title_value(data.get("title"), "title", pr["title_max_length"])
+    sections: list[tuple[str, list[str]]] = []
+    for name in pr["sections"]:
+        bullets, section_errors = _parse_bullets(data, section_key(name))
+        errors += section_errors
+        sections.append((name, bullets))
+    if errors:
+        raise ResponseError(errors)
+
+    title = data["title"].strip()
+    body = render_pr_body(sections, pr["checklist"])
+    # 조립 결과도 사용자에게 보여 줄 최종 형식 그대로 한 번 더 검사한다.
+    errors = validate_pr_markdown(title, body, config)
+    if errors:
+        raise ResponseError(errors)
+    return title, body
 
 
-def _content_lines(raw: str) -> list[str]:
-    lines: list[str] = []
-    for line in raw.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("```"):
-            continue
-        lines.append(stripped)
-    return lines
-
-
-def _section_key(text: str) -> str:
-    return re.sub(
-        WHITESPACE_PATTERN, " ", text.strip().rstrip(HEADING_SUFFIX_CHARS)
-    ).lower()
-
-
-def _section_kind(section: str) -> str:
-    key = _section_key(section)
-    if "test" in key or "validat" in key:
-        return "test"
-    if key in {"what", "why"}:
-        return key
-    if key in {"how", "how to test"}:
-        return "test"
-    return ""
-
-
-def fallback_title(prefix: str, files: list[str], limit: int = 72) -> str:
-    target = files[0] if files else DEFAULT_FALLBACK_TARGET
-    return _trim_line(f"{prefix}: update {target}", limit)
-
-
-def _commit_title_matches_config(title: str, config: AIGitgenConfig) -> bool:
-    commit = config["commit"]
-    prefix_pattern = "|".join(re.escape(prefix) for prefix in commit["prefixes"])
-    scope_part = r"\([^)]+\)" if commit["scope_required"] else r"(\([^)]+\))?"
-    return bool(re.match(rf"^({prefix_pattern}){scope_part}: .+", title))
-
-
-def _default_commit_prefix(config: AIGitgenConfig) -> str:
-    prefixes = config["commit"]["prefixes"]
-    return FALLBACK_COMMIT_PREFIX if FALLBACK_COMMIT_PREFIX in prefixes else prefixes[0]
-
-
-def normalize_commit(
-    raw: str,
-    files: list[str],
-    config: AIGitgenConfig,
+def render_pr_body(
+    sections: list[tuple[str, list[str]]], checklist: tuple[str, ...]
 ) -> str:
+    parts: list[str] = []
+    for name, bullets in sections:
+        parts.append(f"## {name}")
+        parts.extend(f"- {_escape_line_start(bullet)}" for bullet in bullets)
+        parts.append("")
+    if checklist:
+        parts.append(f"## {CHECKLIST_HEADING}")
+        parts.extend(f"- [ ] {item}" for item in checklist)
+    return "\n".join(parts).strip()
+
+
+def check_commit_title(title: str, config: AIGitgenConfig) -> list[str]:
     commit = config["commit"]
-    candidates = [_strip_label(line) for line in _content_lines(raw)]
-    candidates = [
-        line
-        for line in candidates
-        if line and not line.startswith(MARKDOWN_HEADING_PREFIX)
-    ]
-    title = next(
-        (line for line in candidates if _commit_title_matches_config(line, config)), ""
-    )
-    if not title:
-        title = candidates[0] if candidates else ""
-    if not title:
-        prefix = _default_commit_prefix(config)
-        title = fallback_title(prefix, files, commit["subject_max_length"])
-    title = _trim_line(title, commit["subject_max_length"])
-    if _commit_title_matches_config(title, config):
-        return title
-    prefix = _default_commit_prefix(config)
-    scope = "(general)" if commit["scope_required"] else ""
-    clean_title = re.sub(r"^[a-z]+(\([^)]+\))?:\s+", "", title, flags=re.IGNORECASE)
-    return _trim_line(f"{prefix}{scope}: {clean_title}", commit["subject_max_length"])
+    errors = _check_title_value(title, "커밋 제목", commit["subject_max_length"])
+    if errors:
+        return errors
+    prefixes = "|".join(re.escape(prefix) for prefix in commit["prefixes"])
+    scope = r"\([^()\s][^()]*\)"
+    scope = scope if commit["scope_required"] else f"(?:{scope})?"
+    if not re.match(rf"^(?:{prefixes}){scope}!?: \S", title):
+        allowed = ", ".join(commit["prefixes"])
+        need_scope = " 범위(scope) 필수," if commit["scope_required"] else ""
+        errors.append(
+            "커밋 제목이 Conventional Commits 형식이 아닙니다 "
+            f"(허용 접두사: {allowed},{need_scope} '<접두사>: <요약>')."
+        )
+    return errors
 
 
-def normalize_pr(
-    raw: str,
-    files: list[str],
-    config: AIGitgenConfig,
-) -> tuple[str, str]:
-    pr = config["pr"]
-    sections = pr["sections"]
-    lines = _content_lines(raw)
-    title = ""
-    for line in lines:
-        stripped = line.strip()
-        if not stripped or stripped.startswith(MARKDOWN_HEADING_PREFIX):
-            continue
-        title = _strip_label(stripped)
-        break
-    if not title:
-        title = fallback_title(FALLBACK_PR_PREFIX, files, pr["title_max_length"])
-    title = _trim_line(title, pr["title_max_length"])
-
-    section_bullets: dict[str, list[str]] = {name: [] for name in sections}
-    section_positions = {
-        _section_key(section): index for index, section in enumerate(sections)
-    }
-    next_section_index = 0
-    current = ""
-    for line in lines:
-        heading_match = re.match(PR_HEADING_PATTERN, line.strip())
-        if heading_match:
-            heading_text = heading_match.group(1)
-            if _section_key(heading_text) == "checklist":
-                current = ""
-                continue
-
-            heading_key = _section_key(heading_text)
-            heading = next(
-                (name for name in sections if _section_key(name) == heading_key), ""
-            )
-            if not heading:
-                heading_kind = _section_kind(heading_text)
-                if heading_kind:
-                    heading = next(
-                        (
-                            name
-                            for name in sections
-                            if _section_kind(name) == heading_kind
-                        ),
-                        "",
-                    )
-            if heading:
-                current = heading
-                next_section_index = max(
-                    next_section_index, section_positions[_section_key(heading)] + 1
-                )
-                continue
-            if next_section_index < len(sections):
-                current = sections[next_section_index]
-                next_section_index += 1
-                continue
-            current = ""
-            continue
-        if (
-            current
-            and line.strip().startswith(BULLET_PREFIX)
-            and not re.match(r"^-\s+\[[ xX]\]\s+", line.strip())
-        ):
-            section_bullets[current].append(line.strip())
-
-    for section in sections:
-        if section_bullets[section]:
-            continue
-        section_kind = _section_kind(section)
-        if section_kind == "why":
-            section_bullets[section] = [DEFAULT_WHY_BULLET]
-        elif section_kind == "what" and files:
-            section_bullets[section] = [
-                f"{BULLET_PREFIX}Update {name}"
-                for name in files[:MAX_FALLBACK_WHAT_FILES]
-            ]
-        elif section_kind == "test":
-            section_bullets[section] = [DEFAULT_HOW_TO_TEST_BULLET]
-        else:
-            section_bullets[section] = [DEFAULT_WHAT_BULLET]
-
-    body_parts: list[str] = []
-    for section in sections:
-        body_parts.append(f"{MARKDOWN_HEADING_PREFIX} {section}")
-        body_parts.extend(section_bullets[section])
-        body_parts.append("")
-    if pr["checklist"]:
-        body_parts.append(f"{MARKDOWN_HEADING_PREFIX} Checklist")
-        body_parts.extend(f"{BULLET_PREFIX}[ ] {item}" for item in pr["checklist"])
-        body_parts.append("")
-    return title, "\n".join(body_parts).strip()
+def commit_title_warning(title: str) -> str | None:
+    if len(title) > COMMIT_TITLE_RECOMMENDED:
+        return (
+            f"커밋 제목이 권장 길이 {COMMIT_TITLE_RECOMMENDED}자를 넘습니다"
+            f"({len(title)}자). 필요하면 직접 줄이세요."
+        )
+    return None
 
 
-def validate_commit(
-    text: str,
-    config: AIGitgenConfig,
-) -> tuple[bool, list[str]]:
-    commit = config["commit"]
+def validate_commit_message(text: str, config: AIGitgenConfig) -> list[str]:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    first = lines[0] if lines else ""
-    errors: list[str] = []
-    if not first:
-        errors.append("커밋 제목이 없습니다.")
-    if len(first) > commit["subject_max_length"]:
-        errors.append(f"커밋 제목이 {commit['subject_max_length']}자를 초과합니다.")
-    if len(lines) > MAX_COMMIT_MESSAGE_LINES:
+    if not lines:
+        return ["커밋 제목이 없습니다."]
+    errors = check_commit_title(lines[0], config)
+    if len(lines) > 1:
         errors.append("커밋 메시지는 제목 한 줄만 허용됩니다.")
-    if first and not _commit_title_matches_config(first, config):
-        errors.append("커밋 제목이 팀 Conventional Commit 규칙과 일치하지 않습니다.")
-    return not errors, errors
+    return errors
 
 
-def validate_pr(
-    title: str,
-    body: str,
-    config: AIGitgenConfig,
-) -> tuple[bool, list[str]]:
+def validate_pr_markdown(title: str, body: str, config: AIGitgenConfig) -> list[str]:
     pr = config["pr"]
-    errors: list[str] = []
-    if not title.strip():
-        errors.append("PR 제목이 없습니다.")
-    if len(title.strip()) > pr["title_max_length"]:
-        errors.append(f"PR 제목이 {pr['title_max_length']}자를 초과합니다.")
-    for section in pr["sections"]:
-        pattern = rf"(?ms)^{MARKDOWN_HEADING_PREFIX}\s+{re.escape(section)}\s*$.*?(?=^{MARKDOWN_HEADING_PREFIX}\s+|\Z)"
-        match = re.search(pattern, body)
-        if not match:
-            errors.append(f"{section} 섹션이 없습니다.")
-            continue
-        if not re.search(PR_BULLET_PATTERN, match.group(0)):
-            errors.append(f"{section} 섹션에 불릿이 없습니다.")
-    for item in pr["checklist"]:
-        if not re.search(rf"(?m)^-\s+\[[ xX]\]\s+{re.escape(item)}\s*$", body):
-            errors.append(f"Checklist 항목이 없습니다: {item}")
-    return not errors, errors
+    errors = _check_title_value(title.strip(), "PR 제목", pr["title_max_length"])
+    expected = list(pr["sections"])
+    if pr["checklist"]:
+        expected.append(CHECKLIST_HEADING)
+
+    lines = body.splitlines()
+    headings = [
+        (index, line[3:].strip())
+        for index, line in enumerate(lines)
+        if line.startswith("## ")
+    ]
+    found = [name for _, name in headings if name in expected]
+    if found != expected:
+        errors.append(
+            f"PR 섹션은 {', '.join(expected)} 순서로 한 번씩 있어야 합니다 "
+            f"(현재: {', '.join(found) or '없음'})."
+        )
+        return errors
+
+    for position, (start, name) in enumerate(headings):
+        end = headings[position + 1][0] if position + 1 < len(headings) else len(lines)
+        section_lines = [line.strip() for line in lines[start + 1 : end]]
+        if name == CHECKLIST_HEADING:
+            for item in pr["checklist"]:
+                if not any(
+                    re.fullmatch(rf"- \[[ xX]\] {re.escape(item)}", line)
+                    for line in section_lines
+                ):
+                    errors.append(f"Checklist 항목이 없습니다: {item}")
+        elif name in expected and not any(
+            line.startswith(("- ", "* ")) and _has_content(line[2:])
+            for line in section_lines
+        ):
+            errors.append(f"{name} 섹션에 내용 있는 불릿이 없습니다.")
+    return errors
+
+
+def validate_terminal_output(text: str, config: AIGitgenConfig) -> list[str]:
+    """generate 명령이 출력한 구분선 포함 원문을 검사한다(validate-output 명령)."""
+    if PR_BODY_MARKER in text:
+        head, body = text.split(PR_BODY_MARKER, 1)
+        title_lines = head.split(PR_TITLE_MARKER, 1)[-1].strip().splitlines()
+        if len(title_lines) != 1:
+            return ["PR 제목은 한 줄이어야 합니다."]
+        return validate_pr_markdown(title_lines[0], body.strip(), config)
+    if COMMIT_OUTPUT_HEADER in text:
+        text = text.split(COMMIT_OUTPUT_HEADER, 1)[1]
+        text = text.split(COMMIT_OUTPUT_FOOTER, 1)[0]
+    return validate_commit_message(text, config)
 
 
 def format_commit_output(message: str) -> str:
@@ -265,3 +177,78 @@ def format_commit_output(message: str) -> str:
 
 def format_pr_output(title: str, body: str) -> str:
     return f"{PR_TITLE_MARKER}\n{title}\n\n{PR_BODY_MARKER}\n{body}"
+
+
+def pr_copy_text(title: str, body: str, target: str) -> str:
+    if target == "title":
+        return title
+    if target == "body":
+        return body
+    return f"{title}\n\n{body}"
+
+
+def _load_json_object(raw: str) -> dict[str, object]:
+    text = raw.strip()
+    fenced = CODE_FENCE.match(text)
+    if fenced:
+        text = fenced.group("body").strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ResponseError(
+            [f"응답이 유효한 JSON이 아닙니다({exc.msg}, {exc.lineno}행 {exc.colno}열)."]
+        ) from exc
+    if not isinstance(data, dict):
+        raise ResponseError(["응답의 최상위 값은 JSON 객체여야 합니다."])
+    return data
+
+
+def _check_title_value(value: object, label: str, limit: int) -> list[str]:
+    if value is None:
+        return [f"{label} 필드가 없습니다."]
+    if not isinstance(value, str):
+        return [f"{label}은 문자열이어야 합니다."]
+    title = value.strip()
+    if not title:
+        return [f"{label}이 비어 있습니다."]
+    errors: list[str] = []
+    if "\n" in title or "\r" in title:
+        errors.append(f"{label}은 줄바꿈 없는 한 줄이어야 합니다.")
+    if len(title) > limit:
+        errors.append(f"{label}이 {limit}자를 초과합니다({len(title)}자).")
+    return errors
+
+
+def _parse_bullets(data: dict[str, object], key: str) -> tuple[list[str], list[str]]:
+    if key not in data:
+        return [], [f"{key} 필드가 없습니다."]
+    value = data[key]
+    if not isinstance(value, list):
+        return [], [f"{key}는 문자열 배열이어야 합니다."]
+    if not value:
+        return [], [f"{key} 배열이 비어 있습니다."]
+    bullets: list[str] = []
+    errors: list[str] = []
+    for number, item in enumerate(value, start=1):
+        label = f"{key}[{number}]"
+        if not isinstance(item, str):
+            errors.append(f"{label}는 문자열이어야 합니다.")
+            continue
+        text = LIST_MARKER.sub("", item.strip(), count=1).strip()
+        if "\n" in text or "\r" in text:
+            errors.append(f"{label}는 줄바꿈 없는 한 줄이어야 합니다.")
+        elif not _has_content(text):
+            errors.append(f"{label}에 내용이 없습니다.")
+        else:
+            bullets.append(text)
+    return bullets, errors
+
+
+def _has_content(text: str) -> bool:
+    text = text.strip()
+    return any(char.isalnum() for char in text) and not PLACEHOLDER.match(text)
+
+
+def _escape_line_start(text: str) -> str:
+    # '- # 제목'은 목록 안의 Markdown 제목으로 렌더링되어 섹션 구조를 흐린다.
+    return f"\\{text}" if text.startswith("#") else text

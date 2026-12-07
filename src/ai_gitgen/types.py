@@ -12,12 +12,19 @@ class CommitConfig(TypedDict):
 
 
 class PullRequestConfig(TypedDict):
+    # 필수 섹션(Why, What, How to Test)을 순서대로 포함하고, 팀이 추가한 섹션을 더한다.
     sections: tuple[str, ...]
     tone: str
     title_max_length: int
     checklist: tuple[str, ...]
 
 
+class OutputConfig(TypedDict):
+    auto_copy: bool
+    copy_target: str
+
+
 class AIGitgenConfig(TypedDict):
     commit: CommitConfig
     pr: PullRequestConfig
+    output: OutputConfig

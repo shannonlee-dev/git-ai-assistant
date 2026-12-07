@@ -1,41 +1,71 @@
-# AI Git 도구 사용법과 출력 계약
+# 사용법과 출력 계약
 
-## 변경 수집
+## 옵션
 
-도구 실행 시 현재 디렉토리의 Git 루트를 찾습니다. 스테이징 상태를 확인하고 필요한 변경을 먼저 스테이징합니다.
+`commit`과 `pr` 공통:
 
-```bash
-git status --short
-git diff --cached
-uv run --frozen git-ai commit --dry-run --safe-mode
-uv run --frozen git-ai pr --dry-run --safe-mode
+| 옵션 | 기본값 | 설명 |
+| --- | --- | --- |
+| `--model` | `AI_MODEL` 또는 `gpt-5.4-mini` | `gpt-5-mini`·`gpt-5.5`는 `--temperature 1` 필요 |
+| `--temperature` | `0.2` | 0~2 |
+| `--max-tokens` | `2048` | 50~8192 |
+| `--api-base-url` | `AI_API_BASE_URL` 또는 Codyssey 게이트웨이 | `http(s)://` 주소 또는 `mock://commit`·`pr`·`invalid`·`error` |
+| `--config` | `.ai-gitgen.yml` | 팀 규칙 파일 |
+| `--dry-run` | 꺼짐 | API 호출 없이 요약만 출력 |
+| `--safe-mode` / `--no-safe-mode` | 켜짐 | 안전 처리 켜기/끄기 |
+| `--max-files` / `--max-diff-lines` / `--max-bytes` | `10` / `200` / `16000` | 안전 모드 전송 상한 |
+
+명령별: `commit --copy | --no-copy`, `pr --copy [full|title|body] | --no-copy`, `pr --base BRANCH`. 복사 옵션을 생략하면 설정의 `output.auto_copy`(기본 true)와 `output.copy_target`(기본 full)을 따릅니다.
+
+## AI 응답 계약
+
+AI는 JSON 객체 하나만 돌려줍니다. PR 필드 이름은 섹션 이름을 소문자로 바꾸고 단어를 `_`로 이은 것입니다(`How to Test` → `how_to_test`).
+
+```json
+{"title": "fix: 음수 금액 입력 검증"}
 ```
 
-다른 저장소에서 사용하려면 먼저 `uv tool install /절대/경로/git-ai-assistant`로 설치한 뒤 대상 저장소에서 `git-ai`를 실행합니다. `.ai-gitgen.yml`은 대상 저장소의 파일을 우선 사용하고 없으면 도구의 기본 설정을 사용합니다. `--config`로 직접 지정할 수도 있습니다.
-
-## 실제 생성
-
-```bash
-uv run --frozen git-ai commit --temperature 0.2 --max-tokens 700 --safe-mode
-uv run --frozen git-ai pr --temperature 0.2 --max-tokens 900 --safe-mode
+```json
+{
+  "title": "fix: 지출 금액 유효성 검증",
+  "why": ["잘못된 지출 금액 저장을 방지하기 위해"],
+  "what": ["음수 금액 입력을 검사하는 조건 추가"],
+  "how_to_test": ["음수 금액 입력 시 예외가 발생하는지 확인"]
+}
 ```
 
-`--model`, `--api-base-url`로 공급자 설정을 재정의합니다. 인증 키는 환경 변수 `AI_API_KEY`에서 읽습니다. 호출 결과는 터미널에 출력하며 적용 작업은 사용자가 수행합니다.
+다음 중 하나라도 해당하면 응답을 거부합니다.
 
-## 안전 모드
+- JSON이 아니거나 최상위가 객체가 아님(전체를 감싼 코드 블록 하나는 허용)
+- 필드 누락, 자료형 오류, 빈 제목·배열, 내용 없는 항목(공백·기호·`<...>`)
+- 제목이나 불릿 안의 줄바꿈
+- 커밋 제목 72자 초과, PR 제목 80자 초과(팀 설정이 더 낮으면 그 값)
+- 커밋 제목이 `<접두사>[(<범위>)][!]: <요약>`이 아님
+- 조립한 Markdown의 섹션 순서·불릿·체크리스트가 맞지 않음
 
-기본적으로 켜져 있습니다. `--max-files`는 diff 파일 수와 파일 목록·Git status의 각 행 수를 제한하고, `--max-diff-lines`는 diff 행 수를 제한합니다. 기본값은 각각 10과 200이며 세 입력 모두 패턴 마스킹을 적용합니다. 프롬프트의 고정 설명과 팀 규칙은 이 Git 입력 행 제한에 포함하지 않습니다. `--no-safe-mode`는 마스킹과 크기 제한을 해제하므로 요청 내용을 확인한 후 사용합니다. 마스킹 결과만으로 비밀정보가 모두 제거되었다고 판단하지 않습니다.
+불릿 앞의 목록 기호 하나는 떼고, `#`로 시작하는 항목은 `\#`로 바꿉니다. 커밋 제목이 50자를 넘으면 실패가 아니라 경고만 합니다.
 
-## 출력 형식
+## 터미널 출력과 검사
 
-커밋 제목은 한 줄이며 기본 설정의 최대 길이는 100자입니다. PR 제목은 기본 최대 80자이며 본문에 설정한 `What`, `Why`, `How` 섹션과 각각 하나 이상의 불릿이 필요합니다. 섹션명·검증 규칙은 `.ai-gitgen.yml`과 구현의 계약을 유지합니다.
+결과는 `--- Commit Message ---` / `--- PR Title ---` / `--- PR Body ---` 구분선 안에 출력합니다. `[INFO]`는 표준 출력, `[WARN]`·`[ERROR]`는 표준 오류로 나갑니다. 저장한 결과는 같은 규칙으로 다시 검사할 수 있습니다(형식만 검사).
 
 ```bash
-uv run --frozen git-ai validate-output < .runtime/sample-output.txt
+git-ai pr --no-copy | git-ai validate-output
 ```
 
-입력 파일에는 생성기의 출력 구분자를 포함한 원문을 저장합니다. 형식을 검증하는 명령이며 실제 변경의 적절성을 평가하는 코드 리뷰를 대신하지 않습니다.
+## 오류 처리
 
-## 오류와 로컬 검증
+| 상황 | 동작 | 재요청 | 종료 코드 |
+| --- | --- | --- | --- |
+| 변경 없음 | 안내 후 종료, API 호출 없음 | - | 0 |
+| 클립보드 복사 실패 | 결과는 출력, 경고 | - | 0 |
+| 저장소 아님·루트 아님·기준 브랜치 없음 | 오류 | - | 2 |
+| 설정 오류, `AI_API_KEY` 없음 | 오류, API 호출 없음 | - | 2 |
+| 잘못된 API URL | 요청 전에 오류 | 안 함 | 1 |
+| HTTP 4xx/5xx | 상태 코드·공급자 메시지·안내(429는 `Retry-After`) | 안 함 | 1 |
+| 네트워크 오류, 30초 타임아웃 | 오류 | 안 함 | 1 |
+| 응답이 JSON 아님, `content`가 null·빈 값 | 오류(`"None"`으로 바꾸지 않음) | 안 함 | 1 |
+| `finish_reason: length` | 잘린 결과를 버리고 `--max-tokens` 증가 안내 | 안 함 | 1 |
+| 출력 계약 위반 | 직전 응답과 실패 이유를 붙여 재요청 | 1회 | 다시 실패하면 1 |
 
-설정·Git 사용 오류와 API 실패는 종료 코드로 구분합니다. `make smoke`는 `mock://` 응답과 임시 Git 저장소를 사용해 실제 API 비용 없이 실행합니다.
+요청을 시작한 뒤에는 항상 `AI API 호출 횟수: N`을 출력합니다. 오류 메시지 속 현재 API Key는 `<MASKED>`로 바뀝니다. 재요청에는 처음과 같은 보호된 Git 입력을 씁니다.

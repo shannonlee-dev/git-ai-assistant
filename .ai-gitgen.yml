@@ -7,17 +7,26 @@ commit:
     - chore
     - refactor
   scope_required: false
-  subject_max_length: 100 
-  
+  # 50자 이내를 권장하며, 미션 상한 72자를 넘는 값은 설정 오류다.
+  subject_max_length: 72
+
 pr:
+  # 미션 상한 80자를 넘는 값은 설정 오류다.
   title_max_length: 80
+  # Why, What, How to Test는 이 이름과 순서로 반드시 포함한다. 섹션 추가는 가능하다.
   sections:
-    - What
     - Why
-    - How
+    - What
+    - How to Test
   tone: concise, factual, review-focused, and action-oriented
+  # 선택 사항: AI가 아닌 도구가 체크박스로 붙인다.
   checklist:
     - Latest main reflected before merge
     - Conflicts resolved
     - Validation or test result recorded
     - Review comments resolved
+
+output:
+  auto_copy: true
+  # pr 결과의 기본 복사 대상: full(제목+본문), title, body
+  copy_target: full
