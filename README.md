@@ -1,18 +1,38 @@
 # AI Git 커밋·PR 초안 생성기
 
+스테이징한 Git 변경을 읽어 커밋 제목과 PR 초안을 만들어 주는 Python CLI(`git-ai`)입니다.
+
+```text
+$ git add expense.py test_expense.py
+$ git-ai commit --no-copy
+...
+--- Commit Message ---
+feat: 지출 금액 검증과 메모 정리 추가
+----------------------
+```
+
+[소개](#프로젝트-소개) · [특징](#핵심-특징) · [시작하기](#시작하기) · [사용법](#사용법) · [팀 컨벤션](#팀-컨벤션) · [안전 모드와 한계](#안전-모드와-한계) · [검증](#검증) · [사용법 상세](docs/usage.md)
+
 ## 프로젝트 소개
 
-Git 변경을 읽어 AI API로 커밋 제목과 PR 초안을 만드는 Python CLI입니다. 결과를 터미널에 출력하고 클립보드에 복사합니다. 커밋·push·PR 생성은 하지 않으며, 결과는 사람이 검토한 뒤 적용합니다.
+커밋 메시지와 PR 설명을 매번 손으로 정리하는 일을 줄이려고 만들었습니다. `git-ai`는 diff를 AI API로 보내 초안을 받고, 형식을 검증한 뒤 터미널에 출력하고 클립보드에 복사합니다.
+
+- 커밋·push·PR 생성은 하지 않습니다. 결과는 사람이 검토한 뒤 적용합니다.
+- 실행 의존성은 Python 표준 라이브러리뿐입니다.
+- OpenAI 호환 Chat Completions API라면 어디에나 연결할 수 있습니다.
 
 ## 핵심 특징
 
-- **커밋 제목**: Conventional Commits, 한 줄, 50자 권장·최대 72자
-- **PR 초안**: 제목 최대 80자, 본문 `Why` → `What` → `How to Test`, 섹션마다 불릿 1개 이상
-- **검증 우선**: AI는 JSON만 만들고 Python이 검증 후 Markdown을 조립. 틀리면 이유를 붙여 1회만 재요청하고, 또 틀리면 출력 없이 종료
-- **비용 상한**: 실행당 API 요청 최대 2회, 호출 횟수 로그
-- **안전 모드(기본)**: 비밀값·이메일 마스킹, `.env`·개인 키 diff 제외, 10파일·200줄·16,000바이트 제한
-- **자동 복사(기본)**: `pbcopy`, `clip.exe`, `wl-copy`, `xclip`, `xsel`
-- **팀 컨벤션**: `.ai-gitgen.yml`로 규칙 강화(완화 불가)
+- **커밋 제목**: Conventional Commits 형식 한 줄. 50자를 권장하고 72자를 넘기지 않습니다.
+- **PR 초안**: 제목은 80자 이내, 본문은 `Why` → `What` → `How to Test` 순서이고 섹션마다 불릿이 1개 이상 있습니다.
+- **검증 우선**: AI는 JSON만 만들고 Markdown은 Python이 조립합니다. 형식이 틀리면 이유를 붙여 1회만 다시 요청하고, 또 틀리면 아무것도 출력하지 않고 끝냅니다.
+- **비용 상한**: 실행당 API 요청은 최대 2회이고, 호출 횟수를 항상 출력합니다.
+- **안전 모드(기본)**
+  - 비밀값과 이메일을 마스킹합니다.
+  - `.env`·개인 키 같은 파일은 diff에서 뺍니다.
+  - 보내는 양을 10파일·200줄·16,000바이트로 제한합니다.
+- **자동 복사(기본)**: `pbcopy`, `clip.exe`, `wl-copy`, `xclip`, `xsel` 중 있는 것으로 복사합니다.
+- **팀 컨벤션**: `.ai-gitgen.yml`로 규칙을 더 엄격하게만 바꿀 수 있습니다.
 
 ## 아키텍처
 
@@ -25,34 +45,41 @@ flowchart LR
     Responses --> Out[출력] --> Clip[clipboard]
 ```
 
-| 모듈 | 역할 |
-| --- | --- |
-| `cli.py` | 옵션 해석·값 검증 |
-| `runner.py` | 실행 순서, 재요청 정책, 호출 횟수, 복사 시점 |
-| `git_tools.py` | 읽기 전용 Git 명령으로 파일 목록·status·diff 수집 |
-| `safety.py` | 외부로 나가는 입력의 마스킹·제외·크기 제한 |
-| `prompts.py` | system(역할·원칙·출력 계약·팀 규칙)과 user(Git 데이터) 메시지 |
-| `ai_client.py` | HTTP 요청과 공급자 응답·오류 해석 |
-| `responses.py` | JSON 검증, Markdown 조립, 최종 형식 검사 |
-| `clipboard.py` | OS별 복사 명령 실행 |
-| `config.py` | `.ai-gitgen.yml` 읽기와 미션 상한 검사 |
+Git 입력은 안전 처리를 거친 뒤에만 AI로 나갑니다. AI 응답은 `responses.py`의 검증을 통과해야 출력됩니다.
 
-**왜 JSON인가**: Markdown을 직접 받으면 섹션 이름 변형이나 불릿 속 `##` 같은 문제를 추측으로 고쳐야 합니다. JSON은 필드·자료형·빈 값을 정확히 검사할 수 있고, 섹션 구조는 Python이 고정합니다. 공급자 전용 structured output 기능에는 의존하지 않습니다.
+- **JSON으로 받는 이유**: 필드·자료형·빈 값을 정확히 검사할 수 있고, 섹션 구조는 Python이 고정합니다. Markdown을 직접 받으면 섹션 이름 변형 같은 문제를 추측으로 고쳐야 합니다.
+- **보정 대신 1회 재요청**: 빠진 내용을 기본 문구로 채우면 형식만 맞는 빈 결과가 성공처럼 보입니다. 그래서 형식 오류는 이유를 붙여 1회만 다시 요청하고, 인증·429·네트워크 오류·잘린 응답은 다시 보내도 같을 가능성이 커서 재요청하지 않습니다.
 
-**왜 보정 대신 재요청인가**: 빠진 내용을 기본 문구로 채우면 형식만 맞는 무의미한 결과가 성공처럼 보입니다. 재요청은 비용 상한을 위해 1회로 제한하고, 인증·429·네트워크 오류·잘린 응답은 다시 보내도 같을 가능성이 커서 재요청하지 않습니다.
+모듈별 역할과 테스트 방식은 [아키텍처 문서](docs/architecture.md)에 있습니다.
 
 ## 시작하기
 
-Python 3.10+, [uv](https://docs.astral.sh/uv/), Git이 필요합니다. 실행 의존성은 표준 라이브러리뿐입니다.
+**필요한 것**: Python 3.10 이상, [uv](https://docs.astral.sh/uv/), Git, OpenAI 호환 API 키
 
-```bash
-uv sync --frozen                            # 이 저장소에서 실행
-uv tool install /절대/경로/git-ai-assistant  # 다른 저장소에서 git-ai로 사용
-export AI_API_KEY="발급받은 키"              # 코드·파일에 저장하지 않음
-```
+1. 이 저장소에서 의존성을 설치합니다.
 
-기본 연결은 Codyssey OpenAI 호환 게이트웨이(`https://copa.codyssey.kr/v1/chat/completions`)와 `gpt-5.4-mini`입니다. `AI_API_BASE_URL`, `AI_MODEL` 또는 `--api-base-url`, `--model`로 바꿀 수 있습니다(예시: `.env.example`).
+   ```bash
+   uv sync --frozen
+   ```
 
+2. 다른 저장소에서도 `git-ai`로 쓰려면 도구로 설치합니다.
+
+   ```bash
+   uv tool install /절대/경로/git-ai-assistant
+   ```
+
+3. API 키를 환경 변수로 설정합니다. 키는 코드나 파일에 저장하지 마세요.
+
+   ```bash
+   export AI_API_KEY="발급받은 키"
+   ```
+
+`git-ai --help`가 `commit`, `pr`, `validate-output` 명령을 보여 주면 설치된 것입니다. 2번을 건너뛰고 이 저장소 안에서만 쓸 때는 `git-ai` 대신 `uv run git-ai`로 실행합니다.
+
+**연결 대상**
+
+- 기본값은 Codyssey OpenAI 호환 게이트웨이(`https://copa.codyssey.kr/v1/chat/completions`)와 `gpt-5.4-mini`입니다.
+- `AI_API_BASE_URL`, `AI_MODEL` 환경 변수나 `--api-base-url`, `--model` 옵션으로 바꿀 수 있습니다. 예시는 [.env.example](.env.example)에 있습니다.
 - Codyssey 키(`sk-cody-…`)는 `api.openai.com`에서 인증되지 않습니다.
 - `gpt-5-mini`·`gpt-5.5`는 temperature 1만 받으므로 `--temperature 1`이 필요합니다(2026-12-07 확인).
 - 모델 목록과 할당량은 계정마다 다르니 공급자 콘솔에서 확인하세요.
@@ -66,19 +93,20 @@ git add <파일>
 git-ai commit             # 스테이징된 변경 → 커밋 제목
 git-ai pr                 # 스테이징된 변경 → PR 초안
 git-ai pr --base main     # main과의 merge-base 이후 커밋 → PR 초안
-git-ai commit --dry-run   # API 호출 없이 보낼 입력 요약
+git-ai commit --dry-run   # API 호출 없이 보낼 내용 요약
 ```
 
-- 스테이징하지 않은 변경은 근거로 쓰지 않습니다. 변경이 없으면 API를 호출하지 않고 종료합니다.
-- `--base`는 파일 목록과 diff에 같은 `merge-base..HEAD` 범위를 씁니다.
-- 결과는 자동 복사됩니다. `--no-copy`로 끄고, PR은 `--copy title|body|full`로 대상을 고릅니다. 검증 실패·dry-run·변경 없음이면 클립보드를 바꾸지 않고, 복사 실패는 경고만 합니다.
-- 키 없이 흐름을 확인하려면 `--api-base-url mock://commit`(`mock://pr`, `mock://invalid`, `mock://error`)을 씁니다.
-
-옵션 전체, 출력 계약, 오류별 동작은 [사용법](docs/usage.md)에 있습니다.
+- 스테이징하지 않은 변경은 쓰지 않습니다. 변경이 없으면 API를 호출하지 않고 끝냅니다.
+- `--base`는 파일 목록과 diff 모두 `merge-base..HEAD` 범위를 씁니다.
+- 결과는 자동으로 복사됩니다.
+  - 끄려면 `--no-copy`를 씁니다.
+  - PR은 `--copy title|body|full`로 복사할 부분을 고릅니다.
+  - 검증 실패, dry-run, 변경 없음일 때는 클립보드를 바꾸지 않습니다. 복사에 실패하면 경고만 합니다.
+- 키 없이 흐름만 확인하려면 `--api-base-url mock://commit`을 씁니다. `mock://pr`, `mock://invalid`, `mock://error`도 있습니다.
 
 ### 출력 예시
 
-예제 저장소에서 기본 설정으로 실제 실행한 결과입니다(`--no-copy`, 제외된 1개는 실험 출력 폴더).
+예제 저장소에서 기본 설정으로 실제 API를 호출해 실행한 결과입니다. `--no-copy`를 붙였고, 제외된 1개는 실험 출력 폴더입니다.
 
 ```text
 $ git-ai commit --no-copy
@@ -123,22 +151,31 @@ $ git-ai pr --no-copy
 - [ ] Review comments resolved
 ```
 
-diff로 확인되지 않는 이유는 "~로 보임"처럼 추정으로 표시하게 합니다. `Checklist`는 AI가 아니라 설정에서 도구가 붙입니다.
+- diff로 확인되지 않는 이유는 "~로 보임"처럼 추정으로 표시하게 합니다.
+- `Checklist`는 AI가 아니라 도구가 설정에서 읽어 붙입니다.
 
-## 안전 모드와 한계
+API를 부르기 전에 무엇이 나가는지 보려면 `--dry-run`을 씁니다. 키가 없어도 됩니다.
 
-기본으로 켜져 있고 파일 목록·status·diff와 재요청에 모두 적용됩니다.
+```text
+$ git-ai commit --dry-run
+...
+[INFO] dry-run 모드: AI API를 호출하지 않습니다.
+[INFO] AI API 호출 횟수: 0
+--- Dry Run Summary ---
+...
+request: model=gpt-5.4-mini, temperature=0.2, max_tokens=2048, max_api_calls=2
+git input: files=2, status_lines=2, diff_lines=32, bytes=916
+prompt: messages=2, characters=1691
+files sent:
+- expense.py
+- test_expense.py
+```
 
-- **마스킹**: 현재 API Key 원문(안전 모드를 꺼도 적용), `password`·`token`·`api_key` 등으로 끝나는 이름의 값(따옴표 포함), Bearer·`sk-`·`ghp_`·`AKIA`·`AIza` 형식 키, JWT, 개인 키 블록, 이메일
-- **diff 제외**: `.env*`(템플릿 제외), `*.pem`, `*.key`, `*.crt` 등 인증서, SSH 개인 키, `.netrc`·`.npmrc`·`.pypirc`. 파일 이름은 남깁니다
-- **크기 제한**: `--max-files 10`, `--max-diff-lines 200`, `--max-bytes 16000`. 빠진 내용이 있으면 경고하고 AI에도 알립니다
-- 로그와 dry-run에는 diff 본문을 출력하지 않습니다.
-
-**마스킹이 모든 민감정보 제거를 보장하지는 않습니다.** 알려진 패턴 밖의 값은 남고, 반대로 평범한 코드 값이 가려지기도 합니다. 비밀값은 스테이징하지 말고 `--dry-run`으로 먼저 확인하세요. `--no-safe-mode`는 API Key 원문 마스킹 외의 보호를 모두 끕니다.
+전체 옵션, AI 응답 계약, 오류별 동작과 종료 코드는 [사용법과 출력 계약](docs/usage.md)에 있습니다.
 
 ## 팀 컨벤션
 
-대상 저장소의 `.ai-gitgen.yml`, 없으면 패키지 기본 규칙(`src/ai_gitgen/default-rules.yml`)을 씁니다.
+대상 저장소의 `.ai-gitgen.yml`을 읽습니다. 없으면 패키지 기본 규칙([default-rules.yml](src/ai_gitgen/default-rules.yml))을 씁니다.
 
 ```yaml
 commit:
@@ -155,11 +192,44 @@ output:                         # 선택, 기본값
   copy_target: full             # full | title | body
 ```
 
-상한을 낮추거나 범위를 필수로 하거나 섹션을 추가하는 **강화**만 허용합니다. 필수 섹션을 빼거나 바꾸거나 상한을 넘기면 실행 전에 설정 오류(종료 코드 2)가 납니다.
+- 규칙은 더 엄격하게만 바꿀 수 있습니다. 상한 낮추기, 범위 필수로 하기, 섹션 추가하기가 여기에 해당합니다.
+- 필수 섹션을 빼거나 바꾸거나 상한을 넘기면, 실행 전에 설정 오류(종료 코드 2)로 멈춥니다.
+
+## 안전 모드와 한계
+
+안전 모드는 기본으로 켜져 있습니다. 파일 목록, status, diff, 재요청에 모두 적용됩니다.
+
+- **마스킹 대상**
+  - 현재 API 키 원문. 안전 모드를 꺼도 가립니다.
+  - `password`·`token`·`api_key` 등으로 끝나는 이름의 값(따옴표 포함)
+  - Bearer·`sk-`·`ghp_`·`AKIA`·`AIza` 형식의 키, JWT, 개인 키 블록, 이메일
+- **diff에서 빼는 파일**: 파일 이름은 남기고 내용만 뺍니다.
+  - `.env*`(템플릿 제외)
+  - `*.pem`, `*.key`, `*.crt` 같은 인증서와 SSH 개인 키
+  - `.netrc`, `.npmrc`, `.pypirc`
+- **크기 제한**
+  - 기본값은 `--max-files 10`, `--max-diff-lines 200`, `--max-bytes 16000`입니다.
+  - 잘린 내용이 있으면 경고하고, AI에도 일부가 빠졌다고 알립니다.
+- **로그**: 로그와 dry-run에는 diff 본문을 출력하지 않습니다.
+
+**마스킹이 모든 민감정보를 지워 준다고 보장하지는 않습니다.**
+- 알려진 패턴 밖의 값은 남고, 반대로 평범한 코드 값이 가려지기도 합니다.
+- 비밀값은 스테이징하지 말고, `--dry-run`으로 먼저 확인하세요.
+- `--no-safe-mode`는 API 키 원문 마스킹을 뺀 나머지 보호를 모두 끕니다.
+
+**AI 결과는 반드시 검토하세요.** 도구는 **형식**만 보장하고 **내용이 사실인지**는 검증하지 않습니다.
+- AI는 diff에 없는 이유를 지어낼 수 있습니다.
+- 안전 모드 제한 때문에 일부 변경이 빠질 수 있습니다.
+- `How to Test`는 실행 결과가 아니라 제안입니다.
+- 커밋 접두사가 틀리면 릴리스 노트나 버전 결정에도 영향을 줍니다.
+
+붙여 넣기 전에 diff와 대조하세요.
 
 ## 생성 파라미터
 
-`--temperature`(0~2, 기본 0.2)는 토큰 선택 분포를 조절할 뿐 출력 길이를 늘리지 않고, 0이어도 같은 결과를 보장하지 않습니다. `--max-tokens`(50~8192, 기본 2048)는 생성 토큰의 상한이지 목표 길이가 아닙니다. 상한에 걸려 잘린 응답은 버리고 값을 늘리라고 안내합니다. 실측과 재현 명령은 [생성 파라미터와 실험](docs/generation-parameters.md)에 있습니다.
+- `--temperature`(0~2, 기본 0.2)는 표현의 다양성을 조절할 뿐, 출력 길이를 늘리지 않습니다.
+- `--max-tokens`(50~8192, 기본 2048)는 상한입니다. 상한에 걸려 잘린 응답은 버리고, 값을 늘리라고 안내합니다.
+- 실측 결과와 재현 명령은 [생성 파라미터와 실험](docs/generation-parameters.md)에 있습니다.
 
 ## 검증
 
@@ -170,11 +240,7 @@ make smoke   # 실제 프로세스로 CLI 실행
 make build
 ```
 
-HTTP는 가짜 `urlopen`으로 최종 payload를 검사하고, Git은 임시 저장소에서 실제 `git`으로, 클립보드는 `subprocess` 모킹으로 검사합니다. 실제 공급자 호환성은 자동 테스트 범위가 아닙니다.
-
-## AI 결과를 검토해야 하는 이유
-
-도구는 **형식**만 보장하고 **내용의 사실성**은 검증하지 않습니다. AI는 diff에 없는 이유를 지어낼 수 있고, 안전 모드 제한으로 일부 변경이 빠질 수 있으며, `How to Test`는 실행 결과가 아닌 제안입니다. 커밋 접두사가 틀리면 릴리스 노트나 버전 결정에도 영향을 줍니다. 붙여 넣기 전에 diff와 대조하세요.
+테스트 방식은 [아키텍처 문서](docs/architecture.md#테스트-방식)에 있습니다. 실제 공급자 호환성은 자동 테스트 범위가 아닙니다.
 
 ## 라이선스
 
