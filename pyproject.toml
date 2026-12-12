@@ -3,6 +3,8 @@ name = "git-ai-assistant"
 version = "0.1.0"
 description = "AI Git 초안 생성 도구"
 readme = "README.md"
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = []
 
